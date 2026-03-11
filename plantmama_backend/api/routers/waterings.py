@@ -1,6 +1,10 @@
 from fastapi import APIRouter, HTTPException
 from plantmama_backend.models.plant import Plant
 from plantmama_backend.models.watering import WateringEvent, WaterEventCreate
+from plantmama_backend.services.identification import (
+    identify_from_image,
+    is_within_threshold,
+)
 from datetime import datetime
 
 router = APIRouter()
@@ -38,3 +42,48 @@ async def log_watering_event(event_in: WaterEventCreate):
     await plant.set({"last_watered": datetime.utcnow()})
     
     return new_event
+
+# God endpoint for hardware - identify new plants and updating health status based on images. This is a placeholder for the actual image recognition logic that would be implemented later.
+# Will recieve image of plant and cordinates. Backend should then check the database to see if there is a plant
+# at those coordinates within some threshold and with the same species as the identified plant.
+# Use the place holder function identify_plant_from_image to get the plant type from the image. This is a placeholder for the actual image recognition logic that would be implemented later.
+# If a plant is found, update the plant's health status based on the image analysis.
+# If no plant is found it is the initial setup and we should create a new plant in the database with the identified type and coordinates. We can use the same placeholder function to get the initial health status from the image.
+# Also check for disease using the identify_disease_from_image function and update the plant's disease field if a disease is identified. This is a placeholder for the actual disease identification logic that would be implemented later.
+@router.post("/identify")
+async def identify_plant(image: str, x: float, y: float, owner_id: str):
+    try:
+        identification = await identify_from_image(image=image)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    plant_type = identification.plant_type
+    health_status = identification.health_status
+    disease_info = identification.disease
+
+    # Check for existing plant at coordinates (within some threshold)
+    existing_plants = await Plant.find(Plant.owner_id == owner_id).to_list()
+    for plant in existing_plants:
+        if (
+            is_within_threshold(plant.location, (x, y))
+            and plant.type == plant_type
+            and plant.owner_id == owner_id
+        ):
+            # Update health status and disease info
+            update_data = {"health_status": health_status}
+            if disease_info:
+                update_data["disease"] = disease_info
+            await plant.set(update_data)
+            return {"message": "Plant updated", "plant_id": plant.id}
+
+    # If no existing plant, create a new one
+    new_plant = Plant(
+        type=plant_type,
+        location=f"{x},{y}",
+        health_status=health_status,
+        disease=disease_info,
+        owner_id=owner_id
+    )
+    await new_plant.insert()
+    return {"message": "New plant created", "plant_id": new_plant.id}
+

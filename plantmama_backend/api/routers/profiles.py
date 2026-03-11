@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException, status
+from plantmama_backend.models.plant import Plant
 from plantmama_backend.models.profile import Profile, ProfileCreate, SystemRegister
 
 router = APIRouter()
@@ -31,3 +32,13 @@ async def get_profile(id: str):
     if not profile:
         raise HTTPException(status_code=404, detail="Profile not found")
     return profile
+
+# Get all user plants (Controller: Get all plants for a user)
+@router.get("/{id}/plants")
+async def get_user_plants(id: str):
+    profile = await Profile.get(id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    
+    plants = await Plant.find(Plant.owner_id == id).to_list()
+    return plants
