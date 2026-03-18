@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException
 from plantmama_backend.models.plant import Plant
-from plantmama_backend.models.watering import WateringEvent, WaterEventCreate
+from plantmama_backend.models.watering import PlantIdentifyRequest, WateringEvent, WaterEventCreate
 from plantmama_backend.services.identification import (
     identify_from_image,
     is_within_threshold,
@@ -51,7 +51,11 @@ async def log_watering_event(event_in: WaterEventCreate):
 # If no plant is found it is the initial setup and we should create a new plant in the database with the identified type and coordinates. We can use the same placeholder function to get the initial health status from the image.
 # Also check for disease using the identify_disease_from_image function and update the plant's disease field if a disease is identified. This is a placeholder for the actual disease identification logic that would be implemented later.
 @router.post("/identify")
-async def identify_plant(image: str, x: float, y: float, owner_id: str):
+async def identify_plant(request: PlantIdentifyRequest):
+    image = request.image
+    x, y, z = request.location
+    owner_id = request.owner_id
+
     try:
         identification = await identify_from_image(image=image)
     except RuntimeError as exc:
@@ -65,7 +69,7 @@ async def identify_plant(image: str, x: float, y: float, owner_id: str):
     existing_plants = await Plant.find(Plant.owner_id == owner_id).to_list()
     for plant in existing_plants:
         if (
-            is_within_threshold(plant.location, (x, y))
+            is_within_threshold(plant.location, (x, y, z))
             and plant.type == plant_type
             and plant.owner_id == owner_id
         ):
@@ -79,11 +83,12 @@ async def identify_plant(image: str, x: float, y: float, owner_id: str):
     # If no existing plant, create a new one
     new_plant = Plant(
         type=plant_type,
-        location=f"{x},{y}",
+        location=request.location,
         health_status=health_status,
         disease=disease_info,
-        owner_id=owner_id
+        owner_id=owner_id,
+        image=request.image
     )
     await new_plant.insert()
-    return {"message": "New plant created", "plant_id": new_plant.id}
+    return {"message": "New plant created", "plant_id": str(new_plant.id)}
 

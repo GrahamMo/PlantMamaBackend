@@ -1,70 +1,59 @@
 from dataclasses import dataclass
 from typing import Any, Optional
-
 import httpx
+from pydantic import BaseModel
 
 from plantmama_backend.config import settings
 
+class Disease(BaseModel):
+    name: str
+    confidence: float
+    treatment: str
 
 @dataclass
 class IdentificationResult:
     plant_type: str
     health_status: str
-    disease: Optional[dict[str, Any]]
+    disease: Optional[Disease]
 
+# --- Helper to parse the common API result format ---
+def _parse_plant_id_result(result_data: dict[str, Any]) -> IdentificationResult:
+    """Parses the 'result' section of the Plant.id response."""
+    
+    # 1. Parse Plant Type (Classification)
+    suggestions = result_data.get("classification", {}).get("suggestions", [])
+    plant_type = suggestions[0].get("name") if suggestions else "unknown"
 
-async def identify_from_image(image: str, latitude: Optional[float] = None, longitude: Optional[float] = None) -> IdentificationResult:
-    api_key = settings.plant_id_api_key
-    if not api_key:
-        raise RuntimeError("PLANT_ID_API_KEY is not configured")
-
-    payload: dict[str, Any] = {
-        "images": [image],
-        "health": "all",
-        "classification_level": "species",
-    }
-    if latitude is not None:
-        payload["latitude"] = latitude
-    if longitude is not None:
-        payload["longitude"] = longitude
-
-    endpoint = f"{settings.plant_id_base_url}/identification"
-    headers = {"Api-Key": api_key, "Content-Type": "application/json"}
-
-    async with httpx.AsyncClient(timeout=settings.plant_id_timeout_seconds) as client:
-        response = await client.post(endpoint, json=payload, headers=headers)
-
-    if response.status_code >= 400:
-        raise RuntimeError(f"Plant.id error {response.status_code}: {response.text}")
-
-    body = response.json()
-    result = body.get("result", {})
-
-    suggestions = result.get("classification", {}).get("suggestions", [])
-    top_plant = suggestions[0] if suggestions else {}
-    plant_type = top_plant.get("name") or "unknown"
-
-    is_healthy_prob = result.get("is_healthy", {}).get("probability")
+    # 2. Parse Health Status (0.0 - 1.0 -> percentage string)
+    is_healthy_prob = result_data.get("is_healthy", {}).get("probability")
     if isinstance(is_healthy_prob, (int, float)):
         health_status = str(int(round(is_healthy_prob * 100)))
     else:
+        # Default to 100 if the health check wasn't requested or is missing
         health_status = "100"
 
-    disease_suggestions = result.get("disease", {}).get("suggestions", [])
-    top_disease = disease_suggestions[0] if disease_suggestions else None
-    disease: Optional[dict[str, Any]] = None
-    if top_disease:
+    # 3. Parse Disease using Disease(BaseModel)
+    disease_suggestions = result_data.get("disease", {}).get("suggestions", [])
+    disease: Optional[Disease] = None
+    
+    if disease_suggestions:
+        top_disease = disease_suggestions[0]
         details = top_disease.get("details", {})
-        treatment = details.get("treatment", {})
-        prevention = treatment.get("prevention")
-        biological = treatment.get("biological")
-        chemical = treatment.get("chemical")
-        treatment_text = prevention or biological or chemical or "No treatment details available"
-        disease = {
-            "name": top_disease.get("name", "unknown"),
-            "confidence": float(top_disease.get("probability", 0.0)),
-            "treatment": treatment_text,
-        }
+        treatment_data = details.get("treatment", {})
+        
+        # Aggregate treatment text
+        treatment_text = (
+            treatment_data.get("prevention") or 
+            treatment_data.get("biological") or 
+            treatment_data.get("chemical") or 
+            "No specific treatment details available."
+        )
+        
+        disease = Disease(
+            name=top_disease.get("name", "Unknown Disease"),
+            confidence=float(top_disease.get("probability", 0.0)),
+            treatment=treatment_text
+        )
 
     return IdentificationResult(
         plant_type=plant_type,
@@ -72,14 +61,74 @@ async def identify_from_image(image: str, latitude: Optional[float] = None, long
         disease=disease,
     )
 
+# --- POST: Initial Identification ---
+async def identify_from_image(
+    image: str, 
+    latitude: Optional[float] = None, 
+    longitude: Optional[float] = None
+) -> IdentificationResult:
+    api_key = settings.plant_id_api_key
+    if not api_key:
+        raise RuntimeError("PLANT_ID_API_KEY is not configured")
 
-def is_within_threshold(location: str, point: tuple[float, float], threshold: float = 0.05) -> bool:
-    try:
-        x_str, y_str = location.split(",")
-        plant_x = float(x_str)
-        plant_y = float(y_str)
-    except (ValueError, AttributeError):
-        return False
+    endpoint = f"{settings.plant_id_base_url}/health_assessment"
+    params = {
+        "language": "en",
+        "details": "local_name,description,url,treatment,classification,common_names,cause",
+        "async": "false"
+    }
 
-    target_x, target_y = point
-    return abs(plant_x - target_x) <= threshold and abs(plant_y - target_y) <= threshold
+    payload = {
+        "images": [image],
+        "health": "only",
+        "similar_images": True,
+        "latitude": latitude,
+        "longitude": longitude,
+    }
+
+    headers = {"Api-Key": api_key, "Content-Type": "application/json"}
+
+    async with httpx.AsyncClient(timeout=settings.plant_id_timeout_seconds) as client:
+        response = await client.post(endpoint, json=payload, params=params, headers=headers)
+
+    if response.status_code >= 400:
+        raise RuntimeError(f"Plant.id error {response.status_code}: {response.text}")
+
+    return _parse_plant_id_result(response.json().get("result", {}))
+
+# --- GET: Retrieve Past or Async Identification ---
+async def get_identification_result(access_token: str) -> IdentificationResult:
+    """Retrieves a specific identification result by access_token."""
+    api_key = settings.plant_id_api_key
+    if not api_key:
+        raise RuntimeError("PLANT_ID_API_KEY is not configured")
+
+    endpoint = f"{settings.plant_id_base_url}/identification/{access_token}"
+    
+    # Requesting full details for the disease/health section
+    params = {
+        "language": "en",
+        "details": "common_names,url,description,taxonomy,treatment,cause"
+    }
+    
+    headers = {"Api-Key": api_key}
+
+    async with httpx.AsyncClient(timeout=settings.plant_id_timeout_seconds) as client:
+        response = await client.get(endpoint, params=params, headers=headers)
+
+    if response.status_code >= 400:
+        raise RuntimeError(f"Plant.id error {response.status_code}: {response.text}")
+
+    body = response.json()
+    return _parse_plant_id_result(body.get("result", {}))
+
+import math
+
+async def is_within_threshold(location: tuple[float, float, float], threshold: float = 100.0) -> bool:
+    """
+    Calculates the 3D distance from the origin (0,0,0).
+    Returns True if the point is within the spherical threshold.
+    """
+    x, y, z = location
+    distance = math.sqrt(x**2 + y**2 + z**2)
+    return distance <= threshold
