@@ -11,7 +11,7 @@ class Disease(BaseModel):
 # 1. The Database Model (Beanie Document)
 class Plant(Document):
     type: str
-    location: tuple[float, float]  # Expecting a tuple like (x, y)
+    location: tuple[float, float, float]  # Expecting a tuple like (x, y, z)
     min_moisture: int = 30
     schedule: str = "08:00"
     health_status: str = "100"
@@ -29,7 +29,7 @@ class Plant(Document):
 # 2. Updated: Schema for adding a new plant (POST /plants)
 class PlantCreate(BaseModel):
     type: str
-    location: tuple[float, float]  # Expecting a tuple like (x, y)
+    location: tuple[float, float, float]  # Expecting a tuple like (x, y, z)
     min_moisture: int = 30
     name: Optional[str] = None      # Allow user to name it on creation
     image: Optional[str] = None     # Allow initial image upload

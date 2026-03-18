@@ -30,3 +30,8 @@ class WaterEventCreate(BaseModel):
     plant_id: str
     volume: int
     reason: str
+
+class PlantIdentifyRequest(BaseModel):
+    image: str  # base64 encoded image string
+    location: tuple[float, float, float]  # (x, y, z) coordinates from the hardware
+    owner_id: str  # To associate the plant with a user

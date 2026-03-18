@@ -32,6 +32,9 @@ Start your local MongoDB service before running the API.
 ```bash
 poetry run uvicorn plantmama_backend.api.app:app --reload
 ```
+```
+poetry run uvicorn plantmama_backend.api.app:app --host 0.0.0.0 --port 8000 --reload
+```
 
 ### 6) API docs and OpenAPI spec
 
