@@ -55,8 +55,9 @@ async def identify_plant(request: PlantIdentifyRequest):
     image = request.image
     x, y, z = request.location
     owner_id = request.owner_id
+    owner_id = "Capstone"
 
-    try:
+    '''try:
         identification = await identify_from_image(image=image)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -64,12 +65,15 @@ async def identify_plant(request: PlantIdentifyRequest):
     plant_type = identification.plant_type
     health_status = identification.health_status
     disease_info = identification.disease
+    '''
+    plant_type = "Potted"
+    health_status = "All babies health!"
 
     # Check for existing plant at coordinates (within some threshold)
-    existing_plants = await Plant.find(Plant.owner_id == owner_id).to_list()
-    for plant in existing_plants:
+    #existing_plants = await Plant.find(Plant.owner_id == owner_id).to_list()
+    '''for plant in existing_plants:
         if (
-            is_within_threshold(plant.location, (x, y, z))
+            await is_within_threshold(plant.location, (x, y, z))
             and plant.type == plant_type
             and plant.owner_id == owner_id
         ):
@@ -79,15 +83,15 @@ async def identify_plant(request: PlantIdentifyRequest):
                 update_data["disease"] = disease_info
             await plant.set(update_data)
             return {"message": "Plant updated", "plant_id": plant.id}
-
+    '''
     # If no existing plant, create a new one
     new_plant = Plant(
         type=plant_type,
         location=request.location,
         health_status=health_status,
-        disease=disease_info,
         owner_id=owner_id,
-        image=request.image
+        image=request.image,
+        name="New Plant"
     )
     await new_plant.insert()
     return {"message": "New plant created", "plant_id": str(new_plant.id)}
